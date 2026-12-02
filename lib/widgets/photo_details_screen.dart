@@ -1,21 +1,30 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import 'package:video_player/video_player.dart';
+
 import '../models/media_item.dart';
+import 'media_thumbnail.dart';
 
 class PhotoDetailsScreen extends StatefulWidget {
   final List<MediaItem> mediaList;
   final int initialIndex;
-  final String heroTagPrefix;
-  final Function(MediaItem)? onLockItem;
-  final Function(MediaItem)? onDeleteItem;
+  final bool isVaultMode;
+  final Future<void> Function(MediaItem)? onLockItem;
+  final Future<void> Function(MediaItem)? onUnlockItem;
+  final Future<void> Function(MediaItem)? onDeleteItem;
+  final Future<void> Function(MediaItem)? onToggleFavorite;
 
   const PhotoDetailsScreen({
     super.key,
     required this.mediaList,
     required this.initialIndex,
-    this.heroTagPrefix = 'media',
+    this.isVaultMode = false,
     this.onLockItem,
+    this.onUnlockItem,
     this.onDeleteItem,
+    this.onToggleFavorite,
   });
 
   @override
@@ -23,44 +32,16 @@ class PhotoDetailsScreen extends StatefulWidget {
 }
 
 class _PhotoDetailsScreenState extends State<PhotoDetailsScreen> {
-  static const List<String> _months = [
-    'January',
-    'February',
-    'March',
-    'April',
-    'May',
-    'June',
-    'July',
-    'August',
-    'September',
-    'October',
-    'November',
-    'December',
-  ];
-
-  static const List<String> _weekdays = [
-    'Monday',
-    'Tuesday',
-    'Wednesday',
-    'Thursday',
-    'Friday',
-    'Saturday',
-    'Sunday',
-  ];
-
   late PageController _pageController;
   late int _currentIndex;
   bool _showUi = true;
-  bool _isPlayingVideo = false;
   late List<MediaItem> _items;
 
   @override
   void initState() {
     super.initState();
+    _currentIndex = widget.initialIndex.clamp(0, (widget.mediaList.length - 1).clamp(0, 999999));
     _items = List.from(widget.mediaList);
-    _currentIndex = _items.isEmpty
-        ? 0
-        : widget.initialIndex.clamp(0, _items.length - 1);
     _pageController = PageController(initialPage: _currentIndex);
   }
 
@@ -70,468 +51,199 @@ class _PhotoDetailsScreenState extends State<PhotoDetailsScreen> {
     super.dispose();
   }
 
-  String _formatShortDate(DateTime dt) {
-    return '${dt.day} ${_months[dt.month - 1]} ${dt.year}';
-  }
-
-  String _formatFullDate(DateTime dt) {
-    final weekday = _weekdays[dt.weekday - 1];
-    final month = _months[dt.month - 1];
-    return '$weekday, $month ${dt.day}, ${dt.year}';
-  }
-
-  String _formatTime(DateTime dt, {bool includeSeconds = false}) {
-    final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
-    final minute = dt.minute.toString().padLeft(2, '0');
-    final period = dt.hour >= 12 ? 'PM' : 'AM';
-    if (includeSeconds) {
-      final second = dt.second.toString().padLeft(2, '0');
-      return '$hour12:$minute:$second $period';
-    }
-    return '$hour12:$minute $period';
-  }
-
   void _toggleUi() {
     setState(() {
       _showUi = !_showUi;
     });
   }
 
-  void _toggleFavorite() {
+  Future<void> _toggleFavorite() async {
+    final current = _items[_currentIndex];
+    final updated = current.copyWith(isFavorite: !current.isFavorite);
     setState(() {
-      final current = _items[_currentIndex];
-      _items[_currentIndex] = current.copyWith(isFavorite: !current.isFavorite);
+      _items[_currentIndex] = updated;
     });
-  }
-
-  void _goToPage(int index) {
-    if (index < 0 || index >= _items.length) return;
-    _pageController.animateToPage(
-      index,
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
-    );
+    await widget.onToggleFavorite?.call(updated);
   }
 
   @override
   Widget build(BuildContext context) {
     if (_items.isEmpty) {
-      return Scaffold(
+      return const Scaffold(
         backgroundColor: Colors.black,
-        appBar: AppBar(
-          backgroundColor: Colors.black,
-          foregroundColor: Colors.white,
-        ),
-        body: const Center(
-          child: Text('No media available', style: TextStyle(color: Colors.white70)),
+        body: Center(
+          child: Text('No media available', style: TextStyle(color: Colors.white)),
         ),
       );
     }
 
     final item = _items[_currentIndex];
-    final size = MediaQuery.sizeOf(context);
-    final isWideScreen = size.width >= 700;
-    final isCompactHeight = size.height < 520;
-    final isNarrowWidth = size.width < 360;
 
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _goToPage(_currentIndex - 1),
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () => _goToPage(_currentIndex + 1),
-      },
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          backgroundColor: Colors.black,
-          body: GestureDetector(
-            onVerticalDragEnd: (details) {
-              if (details.primaryVelocity != null && details.primaryVelocity! > 320) {
-                Navigator.of(context).pop();
-              }
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          PageView.builder(
+            controller: _pageController,
+            itemCount: _items.length,
+            onPageChanged: (index) {
+              setState(() {
+                _currentIndex = index;
+              });
             },
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                // Main PageView with InteractiveViewer for zoom
-                PageView.builder(
-                  controller: _pageController,
-                  itemCount: _items.length,
-                  onPageChanged: (index) {
-                    setState(() {
-                      _currentIndex = index;
-                      _isPlayingVideo = false;
-                    });
-                  },
-                  itemBuilder: (context, index) {
-                    final media = _items[index];
-                    return GestureDetector(
-                      onTap: _toggleUi,
-                      child: Center(
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: isWideScreen ? 48 : 0,
-                            vertical: isCompactHeight ? 8 : 0,
-                          ),
-                          child: Hero(
-                            tag: '${widget.heroTagPrefix}_${media.id}',
-                            child: InteractiveViewer(
-                              minScale: 0.8,
-                              maxScale: 4.0,
-                              child: Stack(
-                                alignment: Alignment.center,
-                                children: [
-                                  Image.network(
-                                    media.url,
-                                    fit: BoxFit.contain,
-                                    loadingBuilder: (context, child, loadingProgress) {
-                                      if (loadingProgress == null) return child;
-                                      return Container(
-                                        color: (media.placeholderColor ?? Colors.grey.shade900)
-                                            .withValues(alpha: 0.35),
-                                        width: double.infinity,
-                                        height: 300,
-                                        child: const Center(
-                                          child: CircularProgressIndicator(color: Colors.white70),
-                                        ),
-                                      );
-                                    },
-                                    errorBuilder: (context, error, stackTrace) => Container(
-                                      color: media.placeholderColor ?? Colors.grey.shade900,
-                                      width: double.infinity,
-                                      height: 300,
-                                      child: const Center(
-                                        child: Icon(
-                                          Icons.image_not_supported,
-                                          color: Colors.white54,
-                                          size: 60,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  if (media.isVideo)
-                                    GestureDetector(
-                                      onTap: () {
-                                        setState(() {
-                                          _isPlayingVideo = !_isPlayingVideo;
-                                        });
-                                      },
-                                      child: Container(
-                                        decoration: BoxDecoration(
-                                          color: Colors.black45,
-                                          shape: BoxShape.circle,
-                                          border: Border.all(color: Colors.white, width: 2),
-                                        ),
-                                        padding: const EdgeInsets.all(16),
-                                        child: Icon(
-                                          _isPlayingVideo
-                                              ? Icons.pause_rounded
-                                              : Icons.play_arrow_rounded,
-                                          color: Colors.white,
-                                          size: 48,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
+            itemBuilder: (context, index) {
+              final media = _items[index];
+              if (media.isVideo) {
+                return GestureDetector(
+                  onTap: _toggleUi,
+                  child: _VideoMediaPage(
+                    item: media,
+                    isActive: index == _currentIndex,
+                  ),
+                );
+              }
+
+              return GestureDetector(
+                onTap: _toggleUi,
+                child: Center(
+                  child: Hero(
+                    tag: 'media_${media.id}',
+                    child: InteractiveViewer(
+                      minScale: 0.8,
+                      maxScale: 4.0,
+                      child: MediaThumbnail(
+                        item: media,
+                        fit: BoxFit.contain,
+                        fullResolution: true,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+
+          // Top App Bar
+          if (_showUi)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: Container(
+                padding: EdgeInsets.only(
+                  top: MediaQuery.of(context).padding.top + 4,
+                  bottom: 8,
+                ),
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Colors.black87, Colors.transparent],
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.arrow_back, color: Colors.white),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            DateFormat('d MMMM yyyy').format(item.dateTime),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
                             ),
                           ),
-                        ),
+                          Text(
+                            DateFormat('h:mm a').format(item.dateTime),
+                            style: const TextStyle(color: Colors.white70, fontSize: 12),
+                          ),
+                        ],
                       ),
-                    );
-                  },
+                    ),
+                    IconButton(
+                      icon: Icon(
+                        item.isFavorite ? Icons.star_rounded : Icons.star_outline_rounded,
+                        color: item.isFavorite ? Colors.amber : Colors.white,
+                      ),
+                      onPressed: _toggleFavorite,
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.info_outline_rounded, color: Colors.white),
+                      onPressed: () => _showInfoBottomSheet(context, item),
+                    ),
+                  ],
                 ),
-
-                // Desktop / Tablet Side Navigation Buttons
-                if (_showUi && isWideScreen && _currentIndex > 0)
-                  Positioned(
-                    left: 16,
-                    top: 0,
-                    bottom: 0,
-                    child: Center(
-                      child: Material(
-                        color: Colors.black54,
-                        shape: const CircleBorder(),
-                        child: IconButton(
-                          icon: const Icon(Icons.chevron_left_rounded, color: Colors.white, size: 30),
-                          tooltip: 'Previous photo',
-                          onPressed: () => _goToPage(_currentIndex - 1),
-                        ),
-                      ),
-                    ),
-                  ),
-                if (_showUi && isWideScreen && _currentIndex < _items.length - 1)
-                  Positioned(
-                    right: 16,
-                    top: 0,
-                    bottom: 0,
-                    child: Center(
-                      child: Material(
-                        color: Colors.black54,
-                        shape: const CircleBorder(),
-                        child: IconButton(
-                          icon: const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 30),
-                          tooltip: 'Next photo',
-                          onPressed: () => _goToPage(_currentIndex + 1),
-                        ),
-                      ),
-                    ),
-                  ),
-
-                // Top App Bar
-                if (_showUi)
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    child: Container(
-                      padding: EdgeInsets.only(
-                        top: MediaQuery.paddingOf(context).top + 4,
-                        bottom: isCompactHeight ? 4 : 8,
-                      ),
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [Colors.black87, Colors.transparent],
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                        ),
-                      ),
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 900),
-                          child: Row(
-                            children: [
-                              IconButton(
-                                icon: const Icon(Icons.arrow_back, color: Colors.white),
-                                tooltip: 'Back to gallery',
-                                onPressed: () => Navigator.of(context).pop(),
-                              ),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      _formatShortDate(item.dateTime),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 16,
-                                      ),
-                                    ),
-                                    Text(
-                                      _formatTime(item.dateTime),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(color: Colors.white70, fontSize: 12),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              IconButton(
-                                icon: Icon(
-                                  item.isFavorite ? Icons.star_rounded : Icons.star_outline_rounded,
-                                  color: item.isFavorite ? Colors.amber : Colors.white,
-                                ),
-                                tooltip: item.isFavorite ? 'Remove from favorites' : 'Favorite',
-                                onPressed: _toggleFavorite,
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.info_outline_rounded, color: Colors.white),
-                                tooltip: 'Photo details',
-                                onPressed: () => _showInfoBottomSheet(context, item),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.more_vert, color: Colors.white),
-                                tooltip: 'More options',
-                                onPressed: () => _showMoreMenu(context, item),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-
-                // Bottom Caption (Title & Description) + Action Bar
-                if (_showUi)
-                  Positioned(
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    child: Container(
-                      padding: EdgeInsets.only(
-                        top: isCompactHeight ? 16 : 28,
-                        bottom: MediaQuery.paddingOf(context).bottom + (isCompactHeight ? 6 : 12),
-                      ),
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            Colors.transparent,
-                            Colors.black.withValues(alpha: 0.72),
-                            Colors.black.withValues(alpha: 0.92),
-                          ],
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                        ),
-                      ),
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 800),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Padding(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: isWideScreen ? 24 : 18,
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Row(
-                                      crossAxisAlignment: CrossAxisAlignment.center,
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            item.title,
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              color: Colors.white,
-                                              fontSize: isCompactHeight ? 15 : 17.5,
-                                              fontWeight: FontWeight.w700,
-                                              letterSpacing: -0.2,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          '${_currentIndex + 1} / ${_items.length}',
-                                          style: const TextStyle(
-                                            color: Colors.white60,
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    if (item.description.isNotEmpty) ...[
-                                      SizedBox(height: isCompactHeight ? 2 : 4),
-                                      Text(
-                                        item.description,
-                                        maxLines: isCompactHeight ? 1 : 3,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: Colors.white.withValues(alpha: 0.86),
-                                          fontSize: isCompactHeight ? 12 : 13.5,
-                                          height: 1.35,
-                                        ),
-                                      ),
-                                    ],
-                                    if (!isCompactHeight) ...[
-                                      const SizedBox(height: 6),
-                                      Row(
-                                        children: [
-                                          const Icon(
-                                            Icons.place_outlined,
-                                            color: Colors.white60,
-                                            size: 14,
-                                          ),
-                                          const SizedBox(width: 4),
-                                          Expanded(
-                                            child: Text(
-                                              item.location,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                color: Colors.white60,
-                                                fontSize: 12,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                              SizedBox(height: isCompactHeight ? 6 : 12),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: _buildActionButton(Icons.share_outlined, 'Share', () {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(content: Text('Sharing "${item.title}"')),
-                                      );
-                                    }, compact: isCompactHeight || isNarrowWidth),
-                                  ),
-                                  Expanded(
-                                    child: _buildActionButton(Icons.tune_outlined, 'Edit', () {
-                                      _showEditFilters(context);
-                                    }, compact: isCompactHeight || isNarrowWidth),
-                                  ),
-                                  Expanded(
-                                    child: _buildActionButton(Icons.search_rounded, 'Lens', () {
-                                      _showLensResult(context, item);
-                                    }, compact: isCompactHeight || isNarrowWidth),
-                                  ),
-                                  Expanded(
-                                    child: _buildActionButton(Icons.lock_outline_rounded, 'Lock', () {
-                                      _moveToLockedFolder(context, item);
-                                    }, compact: isCompactHeight || isNarrowWidth),
-                                  ),
-                                  Expanded(
-                                    child:
-                                        _buildActionButton(Icons.delete_outline_rounded, 'Delete', () {
-                                      _deleteItem(context, item);
-                                    }, compact: isCompactHeight || isNarrowWidth),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
+              ),
             ),
-          ),
-        ),
+
+          // Bottom Action Bar
+          if (_showUi)
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              child: Container(
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.of(context).padding.bottom + 12,
+                  top: 12,
+                ),
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Colors.transparent, Colors.black87],
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    if (!widget.isVaultMode)
+                      _buildActionButton(Icons.lock_outline_rounded, 'Move to Lock', () {
+                        _moveToLockedFolder(context, item);
+                      })
+                    else
+                      _buildActionButton(Icons.lock_open_rounded, 'Restore', () {
+                        _restoreToGallery(context, item);
+                      }),
+                    _buildActionButton(Icons.info_outline_rounded, 'Details', () {
+                      _showInfoBottomSheet(context, item);
+                    }),
+                    _buildActionButton(Icons.delete_outline_rounded, 'Delete', () {
+                      _deleteItem(context, item);
+                    }),
+                  ],
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
 
-  Widget _buildActionButton(
-    IconData icon,
-    String label,
-    VoidCallback onTap, {
-    bool compact = false,
-  }) {
+  Widget _buildActionButton(IconData icon, String label, VoidCallback onTap) {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(16),
       child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: compact ? 4 : 8,
-          vertical: compact ? 4 : 6,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, color: Colors.white, size: compact ? 20 : 24),
-            SizedBox(height: compact ? 2 : 4),
+            Icon(icon, color: Colors.white, size: 24),
+            const SizedBox(height: 4),
             Text(
               label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
+              style: const TextStyle(
                 color: Colors.white,
-                fontSize: compact ? 10 : 11,
+                fontSize: 11,
                 fontWeight: FontWeight.w500,
               ),
             ),
@@ -544,178 +256,51 @@ class _PhotoDetailsScreenState extends State<PhotoDetailsScreen> {
   void _showInfoBottomSheet(BuildContext context, MediaItem item) {
     showModalBottomSheet(
       context: context,
-      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (context) {
-        return SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24.0),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item.title,
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                ),
-                if (item.description.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    item.description,
-                    style: TextStyle(
-                      fontSize: 14,
-                      height: 1.4,
-                      color: Theme.of(context).textTheme.bodyMedium?.color?.withValues(alpha: 0.8),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 16),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.calendar_today_outlined, color: Colors.blue),
-                  title: Text(_formatFullDate(item.dateTime)),
-                  subtitle: Text(_formatTime(item.dateTime, includeSeconds: true)),
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.image_outlined, color: Colors.green),
-                  title: Text(item.resolution),
-                  subtitle: Text('${item.size} • ${item.isVideo ? "MP4 Video" : "JPEG Image"}'),
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.place_outlined, color: Colors.redAccent),
-                  title: Text(item.location),
-                  subtitle: const Text('Secured storage on this device'),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  void _showEditFilters(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.black87,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Enhance Photo',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
-              ),
-              const SizedBox(height: 20),
-              Wrap(
-                spacing: 16,
-                runSpacing: 12,
-                alignment: WrapAlignment.spaceAround,
-                children: [
-                  _buildFilterOption('Original', Colors.grey),
-                  _buildFilterOption('Auto Enhance', Colors.amber),
-                  _buildFilterOption('Vivid', Colors.deepOrange),
-                  _buildFilterOption('B&W Film', Colors.blueGrey),
-                  _buildFilterOption('Warm Glow', Colors.orange),
-                ],
-              ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFilterOption(String name, Color color) {
-    return GestureDetector(
-      onTap: () {
-        Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Applied filter: $name')),
-        );
-      },
-      child: Column(
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.3),
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white54),
-            ),
-            child: Icon(Icons.auto_fix_high, color: color, size: 20),
-          ),
-          const SizedBox(height: 6),
-          Text(name, style: const TextStyle(color: Colors.white70, fontSize: 10)),
-        ],
-      ),
-    );
-  }
-
-  void _showLensResult(BuildContext context, MediaItem item) {
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) => SafeArea(
-        child: SingleChildScrollView(
+        return Padding(
           padding: const EdgeInsets.all(24.0),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  const Icon(Icons.search_rounded, color: Colors.blue, size: 28),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'Visual Search for "${item.title}"',
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ],
-              ),
+              Text(item.title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
               const SizedBox(height: 16),
-              const Text('Identified objects & similar visual matches:'),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  Chip(
-                    label: Text(item.isVideo ? 'Video Recording' : 'Portrait / Photography'),
-                    avatar: const Icon(Icons.label_outline, size: 16),
-                  ),
-                  Chip(
-                    label: Text(item.location),
-                    avatar: const Icon(Icons.location_on_outlined, size: 16),
-                  ),
-                ],
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.calendar_today_outlined, color: Colors.blue),
+                title: Text(DateFormat('EEEE, MMMM d, yyyy').format(item.dateTime)),
+                subtitle: Text(DateFormat('h:mm:ss a').format(item.dateTime)),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.image_outlined, color: Colors.green),
+                title: Text(item.resolution),
+                subtitle: Text('${item.size} • ${item.isVideo ? "Video" : "Image"}'),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.folder_outlined, color: Colors.redAccent),
+                title: Text(widget.isVaultMode ? 'Locked Folder (Private)' : item.location),
+                subtitle: Text(
+                  widget.isVaultMode
+                      ? 'Stored privately in app vault'
+                      : 'Device gallery storage',
+                ),
               ),
             ],
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
   void _moveToLockedFolder(BuildContext context, MediaItem item) {
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: const Row(
           children: [
@@ -725,24 +310,55 @@ class _PhotoDetailsScreenState extends State<PhotoDetailsScreen> {
           ],
         ),
         content: const Text(
-          'Items in Locked Folder can only be viewed with your passcode or fingerprint, and will not appear in the main photos grid.',
+          'This item will be moved out of your device gallery into the Locked Folder. Only you can view it after unlocking.',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.amber.shade800,
               foregroundColor: Colors.white,
             ),
-            onPressed: () {
-              Navigator.pop(context);
-              widget.onLockItem?.call(item);
-              Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Item moved to Locked Folder')),
-              );
+            onPressed: () async {
+              Navigator.pop(dialogContext);
+              await widget.onLockItem?.call(item);
+              if (context.mounted) {
+                Navigator.pop(context);
+              }
             },
             child: const Text('Move to Locked'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _restoreToGallery(BuildContext context, MediaItem item) {
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Restore to Gallery?'),
+        content: const Text(
+          'This item will be moved back to your public device gallery and removed from the Locked Folder.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.pop(dialogContext);
+              await widget.onUnlockItem?.call(item);
+              if (context.mounted) {
+                Navigator.pop(context);
+              }
+            },
+            child: const Text('Restore'),
           ),
         ],
       ),
@@ -752,62 +368,189 @@ class _PhotoDetailsScreenState extends State<PhotoDetailsScreen> {
   void _deleteItem(BuildContext context, MediaItem item) {
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Move to trash?'),
-        content: const Text(
-          'This item will be moved to trash and permanently deleted after 30 days.',
+        title: Text(widget.isVaultMode ? 'Delete permanently?' : 'Delete item?'),
+        content: Text(
+          widget.isVaultMode
+              ? 'This item will be permanently deleted from your Locked Folder.'
+              : 'This item will be deleted from your device gallery.',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
           TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              widget.onDeleteItem?.call(item);
-              Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Moved to trash')),
-              );
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(dialogContext);
+              await widget.onDeleteItem?.call(item);
+              if (context.mounted) {
+                Navigator.pop(context);
+              }
             },
-            child: const Text('Move to trash', style: TextStyle(color: Colors.red)),
+            child: const Text('Delete', style: TextStyle(color: Colors.red)),
           ),
         ],
       ),
     );
   }
+}
 
-  void _showMoreMenu(BuildContext context, MediaItem item) {
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) => SafeArea(
-        child: Wrap(
+class _VideoMediaPage extends StatefulWidget {
+  final MediaItem item;
+  final bool isActive;
+
+  const _VideoMediaPage({
+    required this.item,
+    required this.isActive,
+  });
+
+  @override
+  State<_VideoMediaPage> createState() => _VideoMediaPageState();
+}
+
+class _VideoMediaPageState extends State<_VideoMediaPage> {
+  VideoPlayerController? _controller;
+  bool _initializing = true;
+  bool _hasError = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initVideo();
+  }
+
+  @override
+  void didUpdateWidget(covariant _VideoMediaPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.isActive && (_controller?.value.isPlaying ?? false)) {
+      _controller?.pause();
+    }
+  }
+
+  Future<void> _initVideo() async {
+    try {
+      File? file;
+      if (widget.item.localFilePath != null && widget.item.localFilePath!.isNotEmpty) {
+        file = File(widget.item.localFilePath!);
+      } else if (widget.item.assetEntity != null) {
+        file = await widget.item.assetEntity!.file;
+      }
+
+      if (file == null || !await file.exists()) {
+        if (mounted) {
+          setState(() {
+            _initializing = false;
+            _hasError = true;
+          });
+        }
+        return;
+      }
+
+      final controller = VideoPlayerController.file(file);
+      await controller.initialize();
+      controller.addListener(() {
+        if (mounted) setState(() {});
+      });
+
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+
+      setState(() {
+        _controller = controller;
+        _initializing = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _initializing = false;
+          _hasError = true;
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_initializing) {
+      return const Center(
+        child: CircularProgressIndicator(color: Colors.white),
+      );
+    }
+
+    if (_hasError || _controller == null || !_controller!.value.isInitialized) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
-              leading: const Icon(Icons.add_to_photos_outlined),
-              title: const Text('Add to album'),
-              onTap: () => Navigator.pop(context),
-            ),
-            ListTile(
-              leading: const Icon(Icons.archive_outlined),
-              title: const Text('Move to archive'),
-              onTap: () => Navigator.pop(context),
-            ),
-            ListTile(
-              leading: const Icon(Icons.download_outlined),
-              title: const Text('Save to device gallery'),
-              onTap: () => Navigator.pop(context),
-            ),
-            ListTile(
-              leading: const Icon(Icons.wallpaper_outlined),
-              title: const Text('Use as wallpaper'),
-              onTap: () => Navigator.pop(context),
+            const Icon(Icons.videocam_off_rounded, color: Colors.white54, size: 56),
+            const SizedBox(height: 12),
+            Text(
+              widget.item.title,
+              style: const TextStyle(color: Colors.white70),
             ),
           ],
         ),
-      ),
+      );
+    }
+
+    final isPlaying = _controller!.value.isPlaying;
+
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Center(
+          child: AspectRatio(
+            aspectRatio: _controller!.value.aspectRatio,
+            child: VideoPlayer(_controller!),
+          ),
+        ),
+        GestureDetector(
+          onTap: () {
+            if (isPlaying) {
+              _controller!.pause();
+            } else {
+              _controller!.play();
+            }
+          },
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.black45,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 2),
+            ),
+            child: Icon(
+              isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              color: Colors.white,
+              size: 44,
+            ),
+          ),
+        ),
+        Positioned(
+          left: 20,
+          right: 20,
+          bottom: 96,
+          child: VideoProgressIndicator(
+            _controller!,
+            allowScrubbing: true,
+            colors: const VideoProgressColors(
+              playedColor: Color(0xFF1A73E8),
+              bufferedColor: Colors.white38,
+              backgroundColor: Colors.white12,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/media_item.dart';
+import 'media_thumbnail.dart';
 
 class StoryViewerScreen extends StatefulWidget {
   final MemoryStory story;
@@ -10,8 +11,7 @@ class StoryViewerScreen extends StatefulWidget {
   State<StoryViewerScreen> createState() => _StoryViewerScreenState();
 }
 
-class _StoryViewerScreenState extends State<StoryViewerScreen>
-    with SingleTickerProviderStateMixin {
+class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTickerProviderStateMixin {
   late PageController _pageController;
   late AnimationController _animController;
   int _currentIndex = 0;
@@ -113,19 +113,10 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
               itemCount: widget.story.items.length,
               itemBuilder: (context, index) {
                 final item = widget.story.items[index];
-                return Image.network(
-                  item.url,
+                return MediaThumbnail(
+                  item: item,
                   fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) => Container(
-                    color: item.placeholderColor ?? Colors.grey.shade900,
-                    child: Center(
-                      child: Icon(
-                        item.isVideo ? Icons.play_circle_fill : Icons.image,
-                        size: 80,
-                        color: Colors.white54,
-                      ),
-                    ),
-                  ),
+                  fullResolution: true,
                 );
               },
             ),
@@ -206,23 +197,15 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
                     // Top Bar (Story info + Close button)
                     Row(
                       children: [
-                        Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 1.5),
-                          ),
-                          child: ClipOval(
-                            child: Image.network(
-                              widget.story.coverUrl,
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) => Container(
-                                color: widget.story.accentColor,
-                                child: const Icon(Icons.auto_awesome,
-                                    color: Colors.white, size: 18),
-                              ),
-                            ),
+                        ClipOval(
+                          child: SizedBox(
+                            width: 36,
+                            height: 36,
+                            child: widget.story.coverItem != null
+                                ? MediaThumbnail(item: widget.story.coverItem!, fit: BoxFit.cover)
+                                : (widget.story.items.isNotEmpty
+                                    ? MediaThumbnail(item: widget.story.items.first, fit: BoxFit.cover)
+                                    : Container(color: widget.story.accentColor)),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -280,16 +263,12 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
                     children: [
                       const Icon(Icons.location_on_outlined, color: Colors.white70, size: 14),
                       const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          currentItem.location,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.white70, fontSize: 13),
-                        ),
+                      Text(
+                        currentItem.location,
+                        style: const TextStyle(color: Colors.white70, fontSize: 13),
                       ),
-                      if (currentItem.isVideo) ...[
-                        const SizedBox(width: 8),
+                      const Spacer(),
+                      if (currentItem.isVideo)
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                           decoration: BoxDecoration(
@@ -307,7 +286,6 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
                             ],
                           ),
                         ),
-                      ],
                     ],
                   ),
                 ],

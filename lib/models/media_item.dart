@@ -1,12 +1,28 @@
 import 'package:flutter/material.dart';
+import 'package:photo_manager/photo_manager.dart';
 
 enum MediaType { photo, video }
+
+enum CollectionType {
+  locked,
+  favorites,
+  photos,
+  videos,
+  screenshots,
+  camera,
+  album,
+  trash,
+}
 
 class MediaItem {
   final String id;
   final String title;
-  final String description;
   final String url;
+  final String? localFilePath;
+  final AssetEntity? assetEntity;
+  final String? albumName;
+  final bool isScreenshot;
+  final bool isVaultItem;
   final MediaType type;
   final String? duration;
   final DateTime dateTime;
@@ -20,26 +36,35 @@ class MediaItem {
   const MediaItem({
     required this.id,
     required this.title,
-    this.description = '',
-    required this.url,
+    this.url = '',
+    this.localFilePath,
+    this.assetEntity,
+    this.albumName,
+    this.isScreenshot = false,
+    this.isVaultItem = false,
     this.type = MediaType.photo,
     this.duration,
     required this.dateTime,
-    this.location = 'Unknown Location',
-    this.size = '3.4 MB',
-    this.resolution = '12.2 MP • 4032 × 3024',
+    this.location = 'On Device',
+    this.size = '—',
+    this.resolution = '—',
     this.isFavorite = false,
     this.isLocked = false,
     this.placeholderColor,
   });
 
   bool get isVideo => type == MediaType.video;
+  bool get isDeviceAsset => assetEntity != null;
 
   MediaItem copyWith({
     String? id,
     String? title,
-    String? description,
     String? url,
+    String? localFilePath,
+    AssetEntity? assetEntity,
+    String? albumName,
+    bool? isScreenshot,
+    bool? isVaultItem,
     MediaType? type,
     String? duration,
     DateTime? dateTime,
@@ -53,8 +78,12 @@ class MediaItem {
     return MediaItem(
       id: id ?? this.id,
       title: title ?? this.title,
-      description: description ?? this.description,
       url: url ?? this.url,
+      localFilePath: localFilePath ?? this.localFilePath,
+      assetEntity: assetEntity ?? this.assetEntity,
+      albumName: albumName ?? this.albumName,
+      isScreenshot: isScreenshot ?? this.isScreenshot,
+      isVaultItem: isVaultItem ?? this.isVaultItem,
       type: type ?? this.type,
       duration: duration ?? this.duration,
       dateTime: dateTime ?? this.dateTime,
@@ -73,6 +102,7 @@ class MemoryStory {
   final String title;
   final String subtitle;
   final String coverUrl;
+  final MediaItem? coverItem;
   final List<MediaItem> items;
   final Color accentColor;
 
@@ -80,7 +110,8 @@ class MemoryStory {
     required this.id,
     required this.title,
     required this.subtitle,
-    required this.coverUrl,
+    this.coverUrl = '',
+    this.coverItem,
     required this.items,
     this.accentColor = const Color(0xFF1E88E5),
   });
@@ -91,17 +122,23 @@ class CollectionAlbum {
   final String title;
   final String? subtitle;
   final String coverUrl;
+  final MediaItem? coverItem;
   final int count;
   final IconData? icon;
   final bool isSpecial;
+  final CollectionType collectionType;
+  final List<MediaItem> items;
 
   const CollectionAlbum({
     required this.id,
     required this.title,
     this.subtitle,
-    required this.coverUrl,
+    this.coverUrl = '',
+    this.coverItem,
     required this.count,
     this.icon,
     this.isSpecial = false,
+    this.collectionType = CollectionType.album,
+    this.items = const [],
   });
 }

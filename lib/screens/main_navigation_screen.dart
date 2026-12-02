@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
-import '../data/sample_data.dart';
+
 import '../models/media_item.dart';
+import '../services/auth_service.dart';
+import '../services/database_service.dart';
+import '../services/gallery_service.dart';
+import '../services/vault_service.dart';
 import '../widgets/custom_app_bar.dart';
 import '../widgets/floating_bottom_bar.dart';
 import '../widgets/locked_vault_screen.dart';
-import 'photos_screen.dart';
+import '../widgets/vault_lock_setup_dialog.dart';
 import 'collections_screen.dart';
+import 'photos_screen.dart';
 import 'search_screen.dart';
 
 class MainNavigationScreen extends StatefulWidget {
@@ -17,88 +22,244 @@ class MainNavigationScreen extends StatefulWidget {
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _currentTabIndex = 0;
-  late List<MediaItem> _mediaItems;
-  late List<MediaItem> _lockedItems;
-  late List<MemoryStory> _stories;
-  late List<CollectionAlbum> _collections;
+
+  bool _isLoadingGallery = true;
+  bool _hasGalleryPermission = false;
+
+  List<MediaItem> _mediaItems = [];
+  List<MediaItem> _photosOnly = [];
+  List<MediaItem> _videosOnly = [];
+  List<MediaItem> _screenshots = [];
+  Map<String, List<MediaItem>> _albums = {};
+  List<MediaItem> _lockedItems = [];
+  List<MemoryStory> _stories = [];
 
   @override
   void initState() {
     super.initState();
-    _mediaItems = List.from(SampleData.allMedia);
-    _lockedItems = [
-      SampleData.allMedia[2],
-      SampleData.allMedia[7],
-    ];
-    _stories = List.from(SampleData.memoryStories);
-    _collections = List.from(SampleData.collections);
+    _loadAllData();
   }
 
-  void _lockItem(MediaItem item) {
+  Future<void> _loadAllData() async {
+    final user = AuthService.instance.currentUser;
+    if (user == null) return;
+
+    setState(() => _isLoadingGallery = true);
+
+    final galleryResult = await GalleryService.instance.loadDeviceGallery(userId: user.id);
+    final vaultItems = await VaultService.instance.getVaultItems(user.id);
+
+    if (!mounted) return;
     setState(() {
-      _mediaItems.removeWhere((m) => m.id == item.id);
-      _lockedItems.add(item.copyWith(isLocked: true));
+      _hasGalleryPermission = galleryResult.hasPermission;
+      _mediaItems = galleryResult.allMedia;
+      _photosOnly = galleryResult.photosOnly;
+      _videosOnly = galleryResult.videosOnly;
+      _screenshots = galleryResult.screenshots;
+      _albums = galleryResult.albums;
+      _lockedItems = vaultItems;
+      _stories = _buildStories(galleryResult.photosOnly);
+      _isLoadingGallery = false;
     });
   }
 
-  void _unlockItem(MediaItem item) {
+  List<MemoryStory> _buildStories(List<MediaItem> photos) {
+    if (photos.isEmpty) return [];
+    final List<MemoryStory> result = [];
+    final recent = photos.take(5).toList();
+    if (recent.isNotEmpty) {
+      result.add(
+        MemoryStory(
+          id: 'recent_highlights',
+          title: 'Recent Highlights',
+          subtitle: 'Latest captures',
+          coverItem: recent.first,
+          items: recent,
+          accentColor: const Color(0xFF4285F4),
+        ),
+      );
+    }
+    if (photos.length > 5) {
+      final earlier = photos.skip(5).take(5).toList();
+      result.add(
+        MemoryStory(
+          id: 'revisit_moment',
+          title: 'Revisit the moment',
+          subtitle: 'From your gallery',
+          coverItem: earlier.first,
+          items: earlier,
+          accentColor: const Color(0xFF9C27B0),
+        ),
+      );
+    }
+    return result;
+  }
+
+  Future<void> _requestPermissionAndReload() async {
+    final granted = await GalleryService.instance.requestPermission();
+    if (!granted) {
+      await GalleryService.instance.openSettings();
+      return;
+    }
+    await _loadAllData();
+  }
+
+  Future<bool> _ensureVaultLockConfigured() async {
+    final user = AuthService.instance.currentUser;
+    if (user == null) return false;
+
+    final config = await VaultService.instance.getConfig(user.id);
+    if (config.isConfigured) return true;
+
+    if (!mounted) return false;
+    return showVaultLockSetupDialog(context, userId: user.id);
+  }
+
+  Future<void> _moveItemsToVault(List<MediaItem> items) async {
+    final user = AuthService.instance.currentUser;
+    if (user == null || items.isEmpty) return;
+
+    final configured = await _ensureVaultLockConfigured();
+    if (!configured || !mounted) return;
+
+    final result = await VaultService.instance.moveToVault(
+      userId: user.id,
+      items: items,
+    );
+
+    await _loadAllData();
+    if (!mounted) return;
+
+    if (result.movedCount > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${result.movedCount} item(s) moved to Locked Folder'),
+        ),
+      );
+    } else if (result.errorMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(result.errorMessage!)),
+      );
+    }
+  }
+
+  Future<void> _unlockVaultItem(MediaItem item) async {
+    final user = AuthService.instance.currentUser;
+    if (user == null) return;
+
+    final restored = await VaultService.instance.restoreFromVault(
+      userId: user.id,
+      vaultItem: item,
+    );
+    await _loadAllData();
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            restored
+                ? 'Restored to device gallery'
+                : 'Could not restore item to gallery',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _deleteGalleryItems(List<MediaItem> items) async {
+    final ids = items.where((m) => m.assetEntity != null).map((m) => m.assetEntity!.id).toList();
+    if (ids.isEmpty) return;
+    final deleted = await GalleryService.instance.deleteDeviceAssets(ids);
+    await _loadAllData();
+    if (mounted && deleted.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${deleted.length} item(s) deleted from gallery')),
+      );
+    }
+  }
+
+  Future<void> _deleteVaultItem(MediaItem item) async {
+    await VaultService.instance.deletePermanently(item);
+    await _loadAllData();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Item permanently deleted from Locked Folder')),
+      );
+    }
+  }
+
+  Future<void> _toggleFavorite(MediaItem updated) async {
+    final user = AuthService.instance.currentUser;
+    if (user == null) return;
+
+    if (updated.isVaultItem) {
+      await DatabaseService.instance.updateVaultItemFavorite(updated.id, updated.isFavorite);
+    } else {
+      await DatabaseService.instance.setFavorite(user.id, updated.id, updated.isFavorite);
+    }
+
     setState(() {
-      _lockedItems.removeWhere((m) => m.id == item.id);
-      _mediaItems.insert(0, item.copyWith(isLocked: false));
+      _updateItemInList(_mediaItems, updated);
+      _updateItemInList(_photosOnly, updated);
+      _updateItemInList(_videosOnly, updated);
+      _updateItemInList(_screenshots, updated);
+      _updateItemInList(_lockedItems, updated);
     });
   }
 
-  void _deleteItem(MediaItem item) {
-    setState(() {
-      _mediaItems.removeWhere((m) => m.id == item.id);
-      _lockedItems.removeWhere((m) => m.id == item.id);
-    });
-  }
-
-  void _batchLock(List<MediaItem> items) {
-    setState(() {
-      final ids = items.map((e) => e.id).toSet();
-      _mediaItems.removeWhere((m) => ids.contains(m.id));
-      _lockedItems.addAll(items.map((m) => m.copyWith(isLocked: true)));
-    });
-  }
-
-  void _batchDelete(List<MediaItem> items) {
-    setState(() {
-      final ids = items.map((e) => e.id).toSet();
-      _mediaItems.removeWhere((m) => ids.contains(m.id));
-      _lockedItems.removeWhere((m) => ids.contains(m.id));
-    });
+  void _updateItemInList(List<MediaItem> list, MediaItem updated) {
+    final idx = list.indexWhere((m) => m.id == updated.id);
+    if (idx != -1) {
+      list[idx] = updated;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final List<Widget> pages = [
-      // 0. Photos timeline
       PhotosScreen(
         mediaItems: _mediaItems,
         stories: _stories,
-        onLockItem: _lockItem,
-        onDeleteItem: _deleteItem,
-        onBatchLock: _batchLock,
-        onBatchDelete: _batchDelete,
+        isLoading: _isLoadingGallery,
+        hasPermission: _hasGalleryPermission,
+        onRefresh: _loadAllData,
+        onRequestPermission: _requestPermissionAndReload,
+        onLockItem: (item) => _moveItemsToVault([item]),
+        onDeleteItem: (item) => _deleteGalleryItems([item]),
+        onBatchLock: _moveItemsToVault,
+        onBatchDelete: _deleteGalleryItems,
+        onToggleFavorite: _toggleFavorite,
       ),
-      // 1. Collections tab
       CollectionsScreen(
-        collections: _collections,
+        allMedia: _mediaItems,
+        photosOnly: _photosOnly,
+        videosOnly: _videosOnly,
+        screenshots: _screenshots,
+        albums: _albums,
         lockedItems: _lockedItems,
-        onUnlockItem: _unlockItem,
+        onOpenLockedFolder: () {
+          setState(() => _currentTabIndex = 2);
+        },
+        onLockItem: (item) => _moveItemsToVault([item]),
+        onDeleteItem: (item) => _deleteGalleryItems([item]),
+        onBatchLock: _moveItemsToVault,
+        onBatchDelete: _deleteGalleryItems,
+        onToggleFavorite: _toggleFavorite,
       ),
-      // 2. Locked Folder with Passcode screen
       LockedVaultScreen(
         lockedItems: _lockedItems,
-        onUnlockItem: _unlockItem,
+        galleryItems: _mediaItems,
+        isActiveTab: _currentTabIndex == 2,
+        onAddFromGallery: _moveItemsToVault,
+        onUnlockItem: _unlockVaultItem,
+        onDeleteVaultItem: _deleteVaultItem,
+        onToggleFavorite: _toggleFavorite,
       ),
-      // 3. Search / Google Lens
       SearchScreen(
         allMedia: _mediaItems,
-        onLockItem: _lockItem,
-        onDeleteItem: _deleteItem,
+        onLockItem: (item) => _moveItemsToVault([item]),
+        onDeleteItem: (item) => _deleteGalleryItems([item]),
+        onToggleFavorite: _toggleFavorite,
       ),
     ];
 

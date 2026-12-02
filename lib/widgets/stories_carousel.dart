@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/media_item.dart';
+import 'media_thumbnail.dart';
 import 'story_viewer_screen.dart';
 
 class StoriesCarousel extends StatelessWidget {
@@ -11,41 +12,28 @@ class StoriesCarousel extends StatelessWidget {
   Widget build(BuildContext context) {
     if (stories.isEmpty) return const SizedBox.shrink();
 
-    final screenSize = MediaQuery.sizeOf(context);
-    final isCompactHeight = screenSize.height < 520;
-    final isWide = screenSize.width >= 600;
-    final isNarrow = screenSize.width < 360;
-
-    final double carouselHeight = isCompactHeight
-        ? 142
-        : (isWide ? 216 : (isNarrow ? 176 : 200));
-    final double cardWidth = isCompactHeight
-        ? 100
-        : (isWide ? 144 : (isNarrow ? 114 : 130));
-
     return SizedBox(
-      height: carouselHeight,
+      height: 200,
       child: ListView.separated(
-        padding: EdgeInsets.symmetric(horizontal: isWide ? 6 : 14, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
         itemCount: stories.length,
         separatorBuilder: (context, index) => const SizedBox(width: 10),
         itemBuilder: (context, index) {
           final story = stories[index];
-          return _buildStoryCard(context, story, cardWidth);
+          return _buildStoryCard(context, story);
         },
       ),
     );
   }
 
-  Widget _buildStoryCard(BuildContext context, MemoryStory story, double cardWidth) {
+  Widget _buildStoryCard(BuildContext context, MemoryStory story) {
     return GestureDetector(
       onTap: () {
         Navigator.of(context).push(
           PageRouteBuilder(
-            pageBuilder: (context, animation, secondaryAnimation) =>
-                StoryViewerScreen(story: story),
+            pageBuilder: (context, animation, secondaryAnimation) => StoryViewerScreen(story: story),
             transitionsBuilder: (context, animation, secondaryAnimation, child) {
               return FadeTransition(opacity: animation, child: child);
             },
@@ -53,7 +41,7 @@ class StoriesCarousel extends StatelessWidget {
         );
       },
       child: Container(
-        width: cardWidth,
+        width: 130,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(22),
           boxShadow: [
@@ -70,25 +58,21 @@ class StoriesCarousel extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               // Cover Image
-              Image.network(
-                story.coverUrl,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) => Container(
-                  color: story.accentColor.withValues(alpha: 0.6),
-                  child: const Center(
-                    child: Icon(Icons.auto_awesome, color: Colors.white, size: 36),
+              if (story.coverItem != null)
+                MediaThumbnail(item: story.coverItem!, fit: BoxFit.cover)
+              else if (story.items.isNotEmpty)
+                MediaThumbnail(item: story.items.first, fit: BoxFit.cover)
+              else
+                Image.network(
+                  story.coverUrl,
+                  fit: BoxFit.cover,
+                  errorBuilder: (context, error, stackTrace) => Container(
+                    color: story.accentColor.withValues(alpha: 0.6),
+                    child: const Center(
+                      child: Icon(Icons.auto_awesome, color: Colors.white, size: 36),
+                    ),
                   ),
                 ),
-                loadingBuilder: (context, child, loadingProgress) {
-                  if (loadingProgress == null) return child;
-                  return Container(
-                    color: Colors.grey.shade300,
-                    child: const Center(
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  );
-                },
-              ),
 
               // Bottom Gradient Overlay for text contrast
               Positioned(

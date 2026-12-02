@@ -1,229 +1,271 @@
 import 'package:flutter/material.dart';
+
 import '../models/media_item.dart';
-import '../widgets/locked_vault_screen.dart';
+import '../widgets/media_thumbnail.dart';
+import 'collection_detail_screen.dart';
 
 class CollectionsScreen extends StatelessWidget {
-  final List<CollectionAlbum> collections;
+  final List<MediaItem> allMedia;
+  final List<MediaItem> photosOnly;
+  final List<MediaItem> videosOnly;
+  final List<MediaItem> screenshots;
+  final Map<String, List<MediaItem>> albums;
   final List<MediaItem> lockedItems;
-  final Function(MediaItem) onUnlockItem;
+  final VoidCallback onOpenLockedFolder;
+  final Future<void> Function(MediaItem) onLockItem;
+  final Future<void> Function(MediaItem) onDeleteItem;
+  final Future<void> Function(List<MediaItem>) onBatchLock;
+  final Future<void> Function(List<MediaItem>) onBatchDelete;
+  final Future<void> Function(MediaItem) onToggleFavorite;
 
   const CollectionsScreen({
     super.key,
-    required this.collections,
+    required this.allMedia,
+    required this.photosOnly,
+    required this.videosOnly,
+    required this.screenshots,
+    required this.albums,
     required this.lockedItems,
-    required this.onUnlockItem,
+    required this.onOpenLockedFolder,
+    required this.onLockItem,
+    required this.onDeleteItem,
+    required this.onBatchLock,
+    required this.onBatchDelete,
+    required this.onToggleFavorite,
   });
+
+  List<MediaItem> get _favorites => allMedia.where((m) => m.isFavorite).toList();
+
+  void _openCollection(BuildContext context, String title, List<MediaItem> items) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => CollectionDetailScreen(
+          title: title,
+          items: items,
+          onLockItem: onLockItem,
+          onDeleteItem: onDeleteItem,
+          onBatchLock: onBatchLock,
+          onBatchDelete: onBatchDelete,
+          onToggleFavorite: onToggleFavorite,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final albumEntries = albums.entries.toList()
+      ..sort((a, b) => b.value.length.compareTo(a.value.length));
+
+    final List<CollectionAlbum> smartCollections = [
+      CollectionAlbum(
+        id: 'c_vault',
+        title: 'Locked Folder',
+        subtitle: 'Passcode, Pattern & Biometrics',
+        coverItem: lockedItems.isNotEmpty ? lockedItems.first : null,
+        count: lockedItems.length,
+        icon: Icons.lock_outline_rounded,
+        isSpecial: true,
+        collectionType: CollectionType.locked,
+        items: lockedItems,
+      ),
+      CollectionAlbum(
+        id: 'c_photos',
+        title: 'Photos',
+        subtitle: 'All photos only',
+        coverItem: photosOnly.isNotEmpty ? photosOnly.first : null,
+        count: photosOnly.length,
+        icon: Icons.photo_outlined,
+        collectionType: CollectionType.photos,
+        items: photosOnly,
+      ),
+      CollectionAlbum(
+        id: 'c_videos',
+        title: 'Videos',
+        subtitle: 'All videos only',
+        coverItem: videosOnly.isNotEmpty ? videosOnly.first : null,
+        count: videosOnly.length,
+        icon: Icons.play_circle_outline_rounded,
+        collectionType: CollectionType.videos,
+        items: videosOnly,
+      ),
+      CollectionAlbum(
+        id: 'c_screenshots',
+        title: 'Screenshots',
+        subtitle: 'Screen captures',
+        coverItem: screenshots.isNotEmpty ? screenshots.first : null,
+        count: screenshots.length,
+        icon: Icons.screenshot_outlined,
+        collectionType: CollectionType.screenshots,
+        items: screenshots,
+      ),
+      CollectionAlbum(
+        id: 'c_favorites',
+        title: 'Favorites',
+        subtitle: 'Starred items',
+        coverItem: _favorites.isNotEmpty ? _favorites.first : null,
+        count: _favorites.length,
+        icon: Icons.star_border_rounded,
+        collectionType: CollectionType.favorites,
+        items: _favorites,
+      ),
+      ...albumEntries.map(
+        (entry) => CollectionAlbum(
+          id: 'album_${entry.key}',
+          title: entry.key,
+          subtitle: 'Device album',
+          coverItem: entry.value.isNotEmpty ? entry.value.first : null,
+          count: entry.value.length,
+          icon: Icons.folder_outlined,
+          collectionType: CollectionType.album,
+          items: entry.value,
+        ),
+      ),
+    ];
 
     return Scaffold(
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final width = constraints.maxWidth;
-          const double maxContentWidth = 960.0;
-          final double horizontalInset =
-              width > maxContentWidth ? (width - maxContentWidth) / 2 : 0.0;
-          final int gridColumns = width >= 900 ? 4 : (width >= 600 ? 3 : 2);
-          final int categoryColumns = width >= 760 ? 4 : 2;
-
-          return CustomScrollView(
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
-            slivers: [
-              // Top Horizontal Quick Category Pills (Favorites, Trash, Camera, WhatsApp)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    horizontalInset + 14,
-                    12,
-                    horizontalInset + 14,
-                    12,
-                  ),
-                  child: Column(
+      body: CustomScrollView(
+        physics: const BouncingScrollPhysics(),
+        slivers: [
+          // Top Quick Category Pills
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              child: Column(
+                children: [
+                  Row(
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _buildTopPill(
-                              context,
-                              icon: Icons.star_border_rounded,
-                              label: 'Favorites',
-                              onTap: () => _showSnackbar(context, 'Favorites'),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: _buildTopPill(
-                              context,
-                              icon: Icons.delete_outline_rounded,
-                              label: 'Trash',
-                              onTap: () => _showSnackbar(context, 'Trash'),
-                            ),
-                          ),
-                        ],
+                      Expanded(
+                        child: _buildTopPill(
+                          context,
+                          icon: Icons.photo_outlined,
+                          label: 'Photos (${photosOnly.length})',
+                          onTap: () => _openCollection(context, 'Photos', photosOnly),
+                        ),
                       ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _buildTopPill(
-                              context,
-                              imageThumbnail:
-                                  'https://images.unsplash.com/photo-1610030469983-98e550d6193c?auto=format&fit=crop&w=150&q=80',
-                              label: 'Camera',
-                              onTap: () => _showSnackbar(context, 'Camera'),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: _buildTopPill(
-                              context,
-                              imageThumbnail:
-                                  'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=150&q=80',
-                              label: 'WhatsApp Im...',
-                              onTap: () => _showSnackbar(context, 'WhatsApp Images'),
-                            ),
-                          ),
-                        ],
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _buildTopPill(
+                          context,
+                          icon: Icons.videocam_outlined,
+                          label: 'Videos (${videosOnly.length})',
+                          onTap: () => _openCollection(context, 'Videos', videosOnly),
+                        ),
                       ),
                     ],
                   ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _buildTopPill(
+                          context,
+                          icon: Icons.screenshot_outlined,
+                          label: 'Screenshots (${screenshots.length})',
+                          onTap: () => _openCollection(context, 'Screenshots', screenshots),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _buildTopPill(
+                          context,
+                          icon: Icons.star_border_rounded,
+                          label: 'Favorites (${_favorites.length})',
+                          onTap: () => _openCollection(context, 'Favorites', _favorites),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // Smart 2x2 Category Cards (Photos, Videos, Screenshots, Locked Folder)
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            sliver: SliverGrid(
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                crossAxisSpacing: 14,
+                mainAxisSpacing: 18,
+                childAspectRatio: 0.88,
+              ),
+              delegate: SliverChildListDelegate([
+                _buildQuadCollageCard(
+                  context,
+                  title: 'Photos',
+                  subtitle: '${photosOnly.length} photos',
+                  items: photosOnly.take(4).toList(),
+                  fallbackIcon: Icons.photo_outlined,
+                  onTap: () => _openCollection(context, 'Photos', photosOnly),
+                ),
+                _buildQuadCollageCard(
+                  context,
+                  title: 'Videos',
+                  subtitle: '${videosOnly.length} videos',
+                  items: videosOnly.take(4).toList(),
+                  fallbackIcon: Icons.videocam_outlined,
+                  onTap: () => _openCollection(context, 'Videos', videosOnly),
+                ),
+                _buildQuadCollageCard(
+                  context,
+                  title: 'Screenshots',
+                  subtitle: '${screenshots.length} screenshots',
+                  items: screenshots.take(4).toList(),
+                  fallbackIcon: Icons.screenshot_outlined,
+                  onTap: () => _openCollection(context, 'Screenshots', screenshots),
+                ),
+                _buildLockedCard(context),
+              ]),
+            ),
+          ),
+
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 22, 16, 12),
+              child: Text(
+                'Albums & Folders',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: isDark ? Colors.white : const Color(0xFF1F1F1F),
                 ),
               ),
+            ),
+          ),
 
-              // Categorized Grid (People, Documents, Places, Camera)
-              SliverPadding(
-                padding: EdgeInsets.symmetric(horizontal: horizontalInset + 14),
-                sliver: SliverGrid(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: categoryColumns,
-                    crossAxisSpacing: 14,
-                    mainAxisSpacing: 18,
-                    childAspectRatio: 0.88,
-                  ),
-                  delegate: SliverChildListDelegate([
-                    // 1. People 4-in-1 collage
-                    _buildQuadCollageCard(
-                      context,
-                      title: 'People',
-                      images: [
-                        'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&w=300&q=80',
-                        'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=300&q=80',
-                        'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=300&q=80',
-                        'https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&fit=crop&w=300&q=80',
-                      ],
-                      isCircularGrid: true,
-                    ),
-
-                    // 2. Documents 4-in-1 collage
-                    _buildQuadCollageCard(
-                      context,
-                      title: 'Documents',
-                      images: [
-                        'https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?auto=format&fit=crop&w=300&q=80',
-                        'https://images.unsplash.com/photo-1517842645767-c639042777db?auto=format&fit=crop&w=300&q=80',
-                        'https://images.unsplash.com/photo-1635070041078-e363dbe005cb?auto=format&fit=crop&w=300&q=80',
-                        'https://images.unsplash.com/photo-1589330694653-ded6df03f754?auto=format&fit=crop&w=300&q=80',
-                      ],
-                      isCircularGrid: false,
-                    ),
-
-                    // 3. Places Map View with circular pin badge
-                    _buildPlacesMapCard(context),
-
-                    // 4. Camera full image card
-                    _buildCameraCard(context),
-                  ]),
-                ),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            sliver: SliverGrid(
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                crossAxisSpacing: 14,
+                mainAxisSpacing: 16,
+                childAspectRatio: 0.82,
               ),
-
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    horizontalInset + 16,
-                    20,
-                    horizontalInset + 16,
-                    12,
-                  ),
-                  child: const Text(
-                    'My Albums & Folders',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                  ),
-                ),
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
+                  final album = smartCollections[index];
+                  return _buildAlbumItem(context, album);
+                },
+                childCount: smartCollections.length,
               ),
+            ),
+          ),
 
-              // All Albums Grid
-              SliverPadding(
-                padding: EdgeInsets.symmetric(horizontal: horizontalInset + 14),
-                sliver: SliverGrid(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: gridColumns,
-                    crossAxisSpacing: 14,
-                    mainAxisSpacing: 16,
-                    childAspectRatio: 0.82,
-                  ),
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final album = collections[index];
-                      return _buildAlbumItem(context, album);
-                    },
-                    childCount: collections.length,
-                  ),
-                ),
-              ),
-
-              // Utilities list section
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    horizontalInset + 16,
-                    24,
-                    horizontalInset + 16,
-                    12,
-                  ),
-                  child: Text(
-                    'Utilities',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: isDark ? Colors.white : const Color(0xFF1F1F1F),
-                    ),
-                  ),
-                ),
-              ),
-
-              SliverPadding(
-                padding: EdgeInsets.symmetric(horizontal: horizontalInset + 14),
-                sliver: SliverList(
-                  delegate: SliverChildListDelegate([
-                    _buildUtilityTile(
-                        context, Icons.archive_outlined, 'Archive', 'Hidden from timeline view'),
-                    _buildUtilityTile(context, Icons.cleaning_services_outlined, 'Free up space',
-                        'Remove backed-up photos'),
-                    _buildUtilityTile(context, Icons.cloud_download_outlined,
-                        'Import from other sources', 'Move photos from iCloud / SD'),
-                  ]),
-                ),
-              ),
-
-              SliverToBoxAdapter(
-                child: SizedBox(height: bottomInset + 96),
-              ),
-            ],
-          );
-        },
+          const SliverToBoxAdapter(
+            child: SizedBox(height: 100),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildTopPill(
     BuildContext context, {
-    IconData? icon,
-    String? imageThumbnail,
+    required IconData icon,
     required String label,
     required VoidCallback onTap,
   }) {
@@ -242,24 +284,8 @@ class CollectionsScreen extends StatelessWidget {
         ),
         child: Row(
           children: [
-            if (icon != null)
-              Icon(icon, size: 22, color: isDark ? Colors.white : const Color(0xFF1F1F1F))
-            else if (imageThumbnail != null)
-              ClipOval(
-                child: Image.network(
-                  imageThumbnail,
-                  width: 32,
-                  height: 32,
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) => Container(
-                    width: 32,
-                    height: 32,
-                    color: Colors.grey.shade500,
-                    child: const Icon(Icons.photo, size: 16, color: Colors.white),
-                  ),
-                ),
-              ),
-            const SizedBox(width: 12),
+            Icon(icon, size: 22, color: isDark ? Colors.white : const Color(0xFF1F1F1F)),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
                 label,
@@ -267,7 +293,7 @@ class CollectionsScreen extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontWeight: FontWeight.w600,
-                  fontSize: 14.5,
+                  fontSize: 13.5,
                   color: isDark ? Colors.white : const Color(0xFF1F1F1F),
                 ),
               ),
@@ -281,13 +307,15 @@ class CollectionsScreen extends StatelessWidget {
   Widget _buildQuadCollageCard(
     BuildContext context, {
     required String title,
-    required List<String> images,
-    bool isCircularGrid = false,
+    required String subtitle,
+    required List<MediaItem> items,
+    required IconData fallbackIcon,
+    required VoidCallback onTap,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return GestureDetector(
-      onTap: () => _showSnackbar(context, title),
+      onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -300,153 +328,66 @@ class CollectionsScreen extends StatelessWidget {
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(18),
-                child: GridView.count(
-                  crossAxisCount: 2,
-                  physics: const NeverScrollableScrollPhysics(),
-                  crossAxisSpacing: 4,
-                  mainAxisSpacing: 4,
-                  children: images.map((url) {
-                    if (isCircularGrid) {
-                      return Padding(
-                        padding: const EdgeInsets.all(3.0),
-                        child: ClipOval(
-                          child: Image.network(
-                            url,
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) =>
-                                Container(color: Colors.grey),
-                          ),
+                child: items.isEmpty
+                    ? Center(
+                        child: Icon(
+                          fallbackIcon,
+                          size: 40,
+                          color: Colors.grey,
                         ),
-                      );
-                    }
-                    return Image.network(
-                      url,
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) =>
-                          Container(color: Colors.grey),
-                    );
-                  }).toList(),
-                ),
+                      )
+                    : GridView.count(
+                        crossAxisCount: 2,
+                        physics: const NeverScrollableScrollPhysics(),
+                        crossAxisSpacing: 4,
+                        mainAxisSpacing: 4,
+                        children: items
+                            .map((item) => MediaThumbnail(item: item, fit: BoxFit.cover))
+                            .toList(),
+                      ),
               ),
             ),
           ),
           const SizedBox(height: 8),
           Text(
             title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
           ),
+          Text(
+            subtitle,
+            style: const TextStyle(color: Colors.grey, fontSize: 12),
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildPlacesMapCard(BuildContext context) {
+  Widget _buildLockedCard(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-
     return GestureDetector(
-      onTap: () => _showSnackbar(context, 'Places Map View'),
+      onTap: onOpenLockedFolder,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
             child: Container(
               decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF282A2C) : const Color(0xFFE8F5E9),
+                color: isDark ? const Color(0xFF282A2C) : const Color(0xFFF1F3F4),
                 borderRadius: BorderRadius.circular(24),
               ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(24),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Image.network(
-                      'https://images.unsplash.com/photo-1524661135-423995f22d0b?auto=format&fit=crop&w=400&q=80',
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) => Container(
-                        color: isDark ? const Color(0xFF2E3B30) : const Color(0xFFC8E6C9),
-                        child: const Icon(Icons.map_outlined, size: 42, color: Colors.green),
-                      ),
-                    ),
-                    Center(
-                      child: Container(
-                        width: 44,
-                        height: 44,
-                        padding: const EdgeInsets.all(3),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.25),
-                              blurRadius: 8,
-                            ),
-                          ],
-                        ),
-                        child: ClipOval(
-                          child: Image.network(
-                            'https://images.unsplash.com/photo-1610030469983-98e550d6193c?auto=format&fit=crop&w=100&q=80',
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) => Container(
-                              color: Colors.grey.shade300,
-                              child: const Icon(Icons.place, size: 20, color: Colors.redAccent),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+              child: const Center(
+                child: Icon(Icons.lock_rounded, size: 46, color: Colors.amber),
               ),
             ),
           ),
           const SizedBox(height: 8),
           const Text(
-            'Places',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            'Locked Folder',
             style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCameraCard(BuildContext context) {
-    return GestureDetector(
-      onTap: () => _showSnackbar(context, 'Camera Roll'),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(24),
-                child: Image.network(
-                  'https://images.unsplash.com/photo-1610030469983-98e550d6193c?auto=format&fit=crop&w=400&q=80',
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) => Container(
-                    color: Colors.grey.shade700,
-                    child: const Icon(Icons.camera_alt_outlined, color: Colors.white70, size: 36),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Camera',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
-          ),
-          const Text(
-            '1,095 items',
-            style: TextStyle(color: Colors.grey, fontSize: 12),
+          Text(
+            '${lockedItems.length} secured items',
+            style: const TextStyle(color: Colors.grey, fontSize: 12),
           ),
         ],
       ),
@@ -454,19 +395,14 @@ class CollectionsScreen extends StatelessWidget {
   }
 
   Widget _buildAlbumItem(BuildContext context, CollectionAlbum album) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
     return GestureDetector(
       onTap: () {
         if (album.isSpecial) {
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (context) => LockedVaultScreen(
-                lockedItems: lockedItems,
-                onUnlockItem: onUnlockItem,
-              ),
-            ),
-          );
+          onOpenLockedFolder();
         } else {
-          _showSnackbar(context, album.title);
+          _openCollection(context, album.title, album.items);
         }
       },
       child: Column(
@@ -475,6 +411,7 @@ class CollectionsScreen extends StatelessWidget {
           Expanded(
             child: Container(
               decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF282A2C) : const Color(0xFFF1F3F4),
                 borderRadius: BorderRadius.circular(18),
                 boxShadow: [
                   BoxShadow(
@@ -489,15 +426,23 @@ class CollectionsScreen extends StatelessWidget {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    Image.network(
-                      album.coverUrl,
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) => Container(
-                        color: Colors.grey.shade800,
-                        child: Icon(album.icon ?? Icons.photo_album,
-                            color: Colors.white60, size: 36),
+                    if (album.isSpecial)
+                      Container(
+                        color: isDark ? const Color(0xFF1F2227) : const Color(0xFFE8EAED),
+                        child: const Center(
+                          child: Icon(Icons.lock_rounded, size: 44, color: Colors.amber),
+                        ),
+                      )
+                    else if (album.coverItem != null)
+                      MediaThumbnail(item: album.coverItem!, fit: BoxFit.cover)
+                    else
+                      Center(
+                        child: Icon(
+                          album.icon ?? Icons.photo_album_outlined,
+                          color: Colors.grey,
+                          size: 36,
+                        ),
                       ),
-                    ),
                     if (album.icon != null)
                       Positioned(
                         top: 8,
@@ -529,30 +474,6 @@ class CollectionsScreen extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildUtilityTile(BuildContext context, IconData icon, String title, String subtitle) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.15)),
-      ),
-      child: ListTile(
-        leading: Icon(icon, color: const Color(0xFF1A73E8)),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-        subtitle: Text(subtitle, style: const TextStyle(fontSize: 12.5)),
-        trailing: const Icon(Icons.chevron_right, color: Colors.grey, size: 20),
-        onTap: () => _showSnackbar(context, title),
-      ),
-    );
-  }
-
-  void _showSnackbar(BuildContext context, String title) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Opened "$title"'), duration: const Duration(seconds: 1)),
     );
   }
 }

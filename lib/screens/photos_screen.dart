@@ -1,25 +1,36 @@
 import 'package:flutter/material.dart';
+
 import '../models/media_item.dart';
-import '../widgets/stories_carousel.dart';
 import '../widgets/media_grid_item.dart';
 import '../widgets/photo_details_screen.dart';
+import '../widgets/stories_carousel.dart';
 
 class PhotosScreen extends StatefulWidget {
   final List<MediaItem> mediaItems;
   final List<MemoryStory> stories;
-  final Function(MediaItem) onLockItem;
-  final Function(MediaItem) onDeleteItem;
-  final Function(List<MediaItem>) onBatchLock;
-  final Function(List<MediaItem>) onBatchDelete;
+  final bool isLoading;
+  final bool hasPermission;
+  final Future<void> Function() onRefresh;
+  final Future<void> Function() onRequestPermission;
+  final Future<void> Function(MediaItem) onLockItem;
+  final Future<void> Function(MediaItem) onDeleteItem;
+  final Future<void> Function(List<MediaItem>) onBatchLock;
+  final Future<void> Function(List<MediaItem>) onBatchDelete;
+  final Future<void> Function(MediaItem) onToggleFavorite;
 
   const PhotosScreen({
     super.key,
     required this.mediaItems,
     required this.stories,
+    required this.isLoading,
+    required this.hasPermission,
+    required this.onRefresh,
+    required this.onRequestPermission,
     required this.onLockItem,
     required this.onDeleteItem,
     required this.onBatchLock,
     required this.onBatchDelete,
+    required this.onToggleFavorite,
   });
 
   @override
@@ -56,101 +67,136 @@ class _PhotosScreenState extends State<PhotosScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    if (widget.isLoading && widget.mediaItems.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (!widget.hasPermission && widget.mediaItems.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.photo_library_outlined, size: 72, color: Colors.grey),
+              const SizedBox(height: 16),
+              const Text(
+                'Gallery Access Needed',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Allow Secure Photo Gallery to access your device photos and videos.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.grey),
+              ),
+              const SizedBox(height: 20),
+              ElevatedButton.icon(
+                onPressed: widget.onRequestPermission,
+                icon: const Icon(Icons.lock_open_rounded),
+                label: const Text('Grant Gallery Access'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (widget.mediaItems.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: widget.onRefresh,
+        child: ListView(
+          children: const [
+            SizedBox(height: 160),
+            Center(
+              child: Column(
+                children: [
+                  Icon(Icons.image_outlined, size: 64, color: Colors.grey),
+                  SizedBox(height: 12),
+                  Text(
+                    'No photos or videos found on this device',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: _isSelectionMode ? _buildSelectionAppBar() : null,
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final width = constraints.maxWidth;
-          const double maxContentWidth = 840.0;
-          final double horizontalInset =
-              width > maxContentWidth ? (width - maxContentWidth) / 2 : 0.0;
-          final double gridSpacing = width >= 600 ? 6.0 : 4.0;
-
-          return Scrollbar(
-            child: CustomScrollView(
-              physics: const BouncingScrollPhysics(
-                parent: AlwaysScrollableScrollPhysics(),
+      body: RefreshIndicator(
+        onRefresh: widget.onRefresh,
+        child: CustomScrollView(
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
+          slivers: [
+            if (!_isSelectionMode && widget.stories.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 4, bottom: 8),
+                  child: StoriesCarousel(stories: widget.stories),
+                ),
               ),
-              slivers: [
-                // Stories / Memories Carousel at the top
-                if (!_isSelectionMode)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        horizontalInset,
-                        4,
-                        horizontalInset,
-                        8,
-                      ),
-                      child: StoriesCarousel(stories: widget.stories),
-                    ),
-                  ),
 
-                // Media Grid (3 photographs per row with consistent spacing)
-                SliverPadding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: horizontalInset + gridSpacing,
-                    vertical: gridSpacing,
-                  ),
-                  sliver: SliverGrid(
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: _columnCount,
-                      crossAxisSpacing: gridSpacing,
-                      mainAxisSpacing: gridSpacing,
-                      childAspectRatio: 1.0,
-                    ),
-                    delegate: SliverChildBuilderDelegate(
-                      (context, index) {
-                        final item = widget.mediaItems[index];
-                        final isSelected = _selectedIds.contains(item.id);
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              sliver: SliverGrid(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: _columnCount,
+                  crossAxisSpacing: 2,
+                  mainAxisSpacing: 2,
+                  childAspectRatio: 1.0,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    final item = widget.mediaItems[index];
+                    final isSelected = _selectedIds.contains(item.id);
 
-                        return MediaGridItem(
-                          item: item,
-                          isSelected: isSelected,
-                          isSelectionMode: _isSelectionMode,
-                          heroTagPrefix: 'photos',
-                          onTap: () {
-                            if (_isSelectionMode) {
-                              _toggleSelection(item.id);
-                            } else {
-                              Navigator.of(context).push(
-                                PageRouteBuilder(
-                                  pageBuilder: (context, animation, secondaryAnimation) =>
-                                      PhotoDetailsScreen(
-                                    mediaList: widget.mediaItems,
-                                    initialIndex: index,
-                                    heroTagPrefix: 'photos',
-                                    onLockItem: widget.onLockItem,
-                                    onDeleteItem: widget.onDeleteItem,
-                                  ),
-                                  transitionsBuilder:
-                                      (context, animation, secondaryAnimation, child) {
-                                    return FadeTransition(opacity: animation, child: child);
-                                  },
-                                ),
-                              );
-                            }
-                          },
-                          onLongPress: () {
-                            _toggleSelection(item.id);
-                          },
-                        );
+                    return MediaGridItem(
+                      item: item,
+                      isSelected: isSelected,
+                      isSelectionMode: _isSelectionMode,
+                      onTap: () {
+                        if (_isSelectionMode) {
+                          _toggleSelection(item.id);
+                        } else {
+                          Navigator.of(context).push(
+                            PageRouteBuilder(
+                              pageBuilder: (context, animation, secondaryAnimation) =>
+                                  PhotoDetailsScreen(
+                                mediaList: widget.mediaItems,
+                                initialIndex: index,
+                                onLockItem: widget.onLockItem,
+                                onDeleteItem: widget.onDeleteItem,
+                                onToggleFavorite: widget.onToggleFavorite,
+                              ),
+                              transitionsBuilder:
+                                  (context, animation, secondaryAnimation, child) {
+                                return FadeTransition(opacity: animation, child: child);
+                              },
+                            ),
+                          );
+                        }
                       },
-                      childCount: widget.mediaItems.length,
-                    ),
-                  ),
+                      onLongPress: () {
+                        _toggleSelection(item.id);
+                      },
+                    );
+                  },
+                  childCount: widget.mediaItems.length,
                 ),
-
-                // Extra bottom padding so floating bottom pill doesn't obscure content
-                SliverToBoxAdapter(
-                  child: SizedBox(height: bottomInset + 96),
-                ),
-              ],
+              ),
             ),
-          );
-        },
+
+            const SliverToBoxAdapter(
+              child: SizedBox(height: 100),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -171,39 +217,23 @@ class _PhotosScreenState extends State<PhotosScreen> {
         IconButton(
           icon: const Icon(Icons.lock_outline_rounded),
           tooltip: 'Move to Locked Folder',
-          onPressed: () {
+          onPressed: () async {
             final selectedItems = widget.mediaItems
                 .where((m) => _selectedIds.contains(m.id))
                 .toList();
-            widget.onBatchLock(selectedItems);
             _clearSelection();
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('${selectedItems.length} items moved to Locked Folder')),
-            );
-          },
-        ),
-        IconButton(
-          icon: const Icon(Icons.share_outlined),
-          tooltip: 'Share',
-          onPressed: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Sharing ${_selectedIds.length} items')),
-            );
-            _clearSelection();
+            await widget.onBatchLock(selectedItems);
           },
         ),
         IconButton(
           icon: const Icon(Icons.delete_outline_rounded),
           tooltip: 'Delete',
-          onPressed: () {
+          onPressed: () async {
             final selectedItems = widget.mediaItems
                 .where((m) => _selectedIds.contains(m.id))
                 .toList();
-            widget.onBatchDelete(selectedItems);
             _clearSelection();
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('${selectedItems.length} items moved to trash')),
-            );
+            await widget.onBatchDelete(selectedItems);
           },
         ),
       ],
